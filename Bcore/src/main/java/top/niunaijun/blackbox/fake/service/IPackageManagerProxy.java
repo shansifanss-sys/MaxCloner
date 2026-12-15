@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.fake.service;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
@@ -148,6 +149,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                                 || perm.equals("android.permission.FOREGROUND_SERVICE_MICROPHONE")
                                 || perm.equals(android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
                                 || perm.equals(android.Manifest.permission.CAPTURE_AUDIO_OUTPUT))) {
+                            packageInfo.requestedPermissionsFlags[i] |= PackageInfo.REQUESTED_PERMISSION_GRANTED;
+                        } else if (android.Manifest.permission.CAMERA.equals(perm)
+                                && hasHostCameraPermission()) {
                             packageInfo.requestedPermissionsFlags[i] |= PackageInfo.REQUESTED_PERMISSION_GRANTED;
                         }
                     }
@@ -416,6 +420,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             String packageName = (String) args[1];
             
             
+            if (android.Manifest.permission.CAMERA.equals(permission)) {
+                return checkCameraPermission(who, method, args, packageName);
+            }
+
             if (isAudioPermission(permission)) {
                 Slog.d(TAG, "SimpleAudioPermissionHook: Granting audio permission: " + permission + " to " + packageName);
                 return PackageManager.PERMISSION_GRANTED;
@@ -446,6 +454,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             String packageName = (String) args[1];
             
             
+            if (android.Manifest.permission.CAMERA.equals(permission)) {
+                return checkCameraPermission(who, method, args, packageName);
+            }
+
             if (isAudioPermission(permission)) {
                 Slog.d(TAG, "CheckSelfPermission: Granting audio permission: " + permission + " to " + packageName);
                 return PackageManager.PERMISSION_GRANTED;
@@ -476,6 +488,18 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             String packageName = (String) args[1];
             
             
+            if (android.Manifest.permission.CAMERA.equals(permission)) {
+                Object[] forwardedArgs = args;
+                if (isCurrentVirtualPackage(packageName)) {
+                    forwardedArgs = args.clone();
+                    forwardedArgs[1] = BlackBoxCore.getHostPkg();
+                    if (forwardedArgs.length > 2 && forwardedArgs[2] instanceof Integer) {
+                        forwardedArgs[2] = BlackBoxCore.getHostUserId();
+                    }
+                }
+                return method.invoke(who, forwardedArgs);
+            }
+
             if (isAudioPermission(permission)) {
                 Slog.d(TAG, "ShouldShowRequestPermissionRationale: Not showing rationale for audio permission: " + permission);
                 return false;
@@ -526,6 +550,50 @@ public class IPackageManagerProxy extends BinderInvocationStub {
     }
 
     
+    private static boolean isCurrentVirtualPackage(String packageName) {
+        String currentPackage = BActivityThread.getAppPackageName();
+        return packageName != null && currentPackage != null
+                && packageName.equals(currentPackage);
+    }
+
+    /**
+     * Route a virtual app's CAMERA permission check through the real host package.
+     * This deliberately asks Android for the host app's actual permission state;
+     * it does not manufacture a grant when the user has denied camera access.
+     */
+    private static Object checkCameraPermission(Object who, Method method, Object[] args,
+                                                String packageName) throws Throwable {
+        if (args != null && args.length > 1 && isCurrentVirtualPackage(packageName)) {
+            Object[] forwardedArgs = args.clone();
+            forwardedArgs[1] = BlackBoxCore.getHostPkg();
+            if (forwardedArgs.length > 2 && forwardedArgs[2] instanceof Integer) {
+                forwardedArgs[2] = BlackBoxCore.getHostUserId();
+            }
+            Slog.d(TAG, "Camera permission check: mapping virtual package "
+                    + packageName + " to host package " + BlackBoxCore.getHostPkg());
+            return method.invoke(who, forwardedArgs);
+        }
+        return method.invoke(who, args);
+    }
+
+    private static boolean hasHostCameraPermission() {
+        try {
+            Context context = BlackBoxCore.getContext();
+            if (context == null) {
+                return false;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                return context.checkSelfPermission(android.Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED;
+            }
+            return context.checkCallingOrSelfPermission(android.Manifest.permission.CAMERA)
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable e) {
+            Slog.w(TAG, "Unable to verify host CAMERA permission: " + e.getMessage());
+            return false;
+        }
+    }
+
     private static boolean isStorageOrMediaPermission(String permission) {
         if (permission == null) return false;
         
