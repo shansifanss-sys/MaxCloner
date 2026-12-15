@@ -42,7 +42,7 @@ jobs:
       - name: Upload debug APKs
         uses: actions/upload-artifact@v4
         with:
-          name: MaxCloner-camera-fix-v2-side-by-side-debug
+          name: MaxCloner-camera-fix-v3-network-recovery
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

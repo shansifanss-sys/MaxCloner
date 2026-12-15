@@ -32,9 +32,6 @@ public interface ContextImpl {
     @BMethod
     void setOuterContext(Context Context0);
 
-    @BField
-    Object mAttributionSource();
-
     @BMethod
     Object getAttributionSource();
 

@@ -50,8 +50,8 @@ android {
         // debug build. Each GitHub runner creates its own debug signing key, so a
         // package suffix avoids an unsafe uninstall/data-loss step during testing.
         debug {
-            applicationIdSuffix ".camfix"
-            resValue "string", "app_name", "MaxCloner Camera Fix"
+            applicationIdSuffix ".camfix3"
+            resValue "string", "app_name", "MaxCloner Camera Fix V3"
         }
         release {
             signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug

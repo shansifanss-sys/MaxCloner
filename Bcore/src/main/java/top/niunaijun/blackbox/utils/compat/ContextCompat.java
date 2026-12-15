@@ -30,57 +30,6 @@ public class ContextCompat {
         }
     }
 
-    /**
-     * CameraService on Android 12+ receives the ContextImpl AttributionSource.
-     * Use the host application's real AttributionSource (including its registered token)
-     * rather than mutating a virtual package/UID pair while retaining the old token.
-     */
-    private static void fixContextAttributionSource(Context virtualContext) {
-        try {
-            Context hostContext = BlackBoxCore.getContext();
-            if (hostContext == null || virtualContext == null) {
-                Slog.w(TAG, "Cannot fix AttributionSource: host or virtual context is null");
-                return;
-            }
-
-            while (hostContext instanceof ContextWrapper) {
-                hostContext = ((ContextWrapper) hostContext).getBaseContext();
-            }
-            while (virtualContext instanceof ContextWrapper) {
-                virtualContext = ((ContextWrapper) virtualContext).getBaseContext();
-            }
-
-            if (hostContext == null || virtualContext == null || hostContext == virtualContext) {
-                return;
-            }
-
-            Object hostAttributionSource = BRContextImpl.get(hostContext).getAttributionSource();
-            if (hostAttributionSource == null) {
-                Slog.w(TAG, "Host ContextImpl returned a null AttributionSource");
-                return;
-            }
-
-            BRContextImpl.get(virtualContext)._set_mAttributionSource(hostAttributionSource);
-
-            Object installedAttributionSource = BRContextImpl.get(virtualContext).getAttributionSource();
-            if (installedAttributionSource == hostAttributionSource) {
-                Slog.i(TAG, "Camera AttributionSource mapped to host identity: "
-                        + BlackBoxCore.getHostPkg() + " uid=" + BlackBoxCore.getHostUid());
-            } else {
-                Slog.w(TAG, "AttributionSource replacement could not be verified; applying field fallback");
-                fixAttributionSourceState(installedAttributionSource, BlackBoxCore.getHostUid());
-            }
-        } catch (Throwable e) {
-            Slog.w(TAG, "Failed to replace ContextImpl AttributionSource: " + e.getMessage());
-            try {
-                fixAttributionSourceState(BRContextImpl.get(virtualContext).getAttributionSource(),
-                        BlackBoxCore.getHostUid());
-            } catch (Throwable fallbackError) {
-                Slog.w(TAG, "AttributionSource fallback also failed: " + fallbackError.getMessage());
-            }
-        }
-    }
-
     public static void fix(Context context) {
         try {
             
@@ -121,7 +70,13 @@ public class ContextCompat {
             }
 
             if (BuildCompat.isS()) {
-                fixContextAttributionSource(context);
+                try {
+                    
+                    
+                    fixAttributionSourceState(BRContextImpl.get(context).getAttributionSource(), BlackBoxCore.getHostUid());
+                } catch (Exception e) {
+                    Slog.w(TAG, "Failed to fix attribution source state: " + e.getMessage());
+                }
             }
         } catch (Exception e) {
             Slog.e(TAG, "Error in ContextCompat.fix: " + e.getMessage());
