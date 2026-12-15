@@ -773,6 +773,31 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         }
     }
 
+    /**
+     * Android 15 ContextImpl.checkPermission() calls
+     * PermissionManager.checkPermission(), which reaches
+     * IActivityManager.checkPermissionForDevice(). The legacy checkPermission hook
+     * does not see this call, so map the virtual UID here before the system check.
+     */
+    @ProxyMethod("checkPermissionForDevice")
+    public static class CheckPermissionForDevice extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args != null && args.length >= 4
+                    && Manifest.permission.CAMERA.equals(args[0])
+                    && args[2] instanceof Integer) {
+                int requestedUid = (Integer) args[2];
+                if (requestedUid == BActivityThread.getBUid()) {
+                    args = args.clone();
+                    args[2] = BlackBoxCore.getHostUid();
+                    Slog.i(TAG, "checkPermissionForDevice: mapped CAMERA UID "
+                            + requestedUid + " to host UID " + BlackBoxCore.getHostUid());
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
     @ProxyMethod("checkPermission")
     public static class checkPermission extends MethodHook {
         @Override
