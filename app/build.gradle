@@ -46,6 +46,13 @@ android {
     }
 
     buildTypes {
+        // Keep the camera-fix debug build side-by-side with the already-installed
+        // debug build. Each GitHub runner creates its own debug signing key, so a
+        // package suffix avoids an unsafe uninstall/data-loss step during testing.
+        debug {
+            applicationIdSuffix ".camfix"
+            resValue "string", "app_name", "MaxCloner Camera Fix"
+        }
         release {
             signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
             minifyEnabled true
