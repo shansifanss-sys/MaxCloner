@@ -1,0 +1,275 @@
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java
+index 4f571d1953e6e37b232804c57b34144042cea48f..ed873fb3b24784e56293e40c84669eef6812738c 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java
+@@ -1,3 +1,4 @@
++// Modified for MaxCloner community build V3: host camera and network compatibility.
+ package top.niunaijun.blackbox.fake.service;
+ 
+ import android.Manifest;
+@@ -773,6 +774,31 @@ public class IActivityManagerProxy extends ClassInvocationStub {
+         }
+     }
+ 
++    /**
++     * Android 15 ContextImpl.checkPermission() calls
++     * PermissionManager.checkPermission(), which reaches
++     * IActivityManager.checkPermissionForDevice(). The legacy checkPermission hook
++     * does not see this call, so map the virtual UID here before the system check.
++     */
++    @ProxyMethod("checkPermissionForDevice")
++    public static class CheckPermissionForDevice extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            if (args != null && args.length >= 4
++                    && Manifest.permission.CAMERA.equals(args[0])
++                    && args[2] instanceof Integer) {
++                int requestedUid = (Integer) args[2];
++                if (requestedUid == BActivityThread.getBUid()) {
++                    args = args.clone();
++                    args[2] = BlackBoxCore.getHostUid();
++                    Slog.i(TAG, "checkPermissionForDevice: mapped CAMERA UID "
++                            + requestedUid + " to host UID " + BlackBoxCore.getHostUid());
++                }
++            }
++            return method.invoke(who, args);
++        }
++    }
++
+     @ProxyMethod("checkPermission")
+     public static class checkPermission extends MethodHook {
+         @Override
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java
+index 517d9ffa5a6512e3aa7e916938157a340604781c..359e29f346d4043f04dc1dd6ca2f89ff7125d2bc 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java
+@@ -1,6 +1,8 @@
++// Modified for MaxCloner community build V3: host camera and network compatibility.
+ package top.niunaijun.blackbox.fake.service;
+ 
+ import android.content.ComponentName;
++import android.content.Context;
+ import android.content.Intent;
+ import android.content.pm.ActivityInfo;
+ import android.content.pm.ApplicationInfo;
+@@ -149,6 +151,9 @@ public class IPackageManagerProxy extends BinderInvocationStub {
+                                 || perm.equals(android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
+                                 || perm.equals(android.Manifest.permission.CAPTURE_AUDIO_OUTPUT))) {
+                             packageInfo.requestedPermissionsFlags[i] |= PackageInfo.REQUESTED_PERMISSION_GRANTED;
++                        } else if (android.Manifest.permission.CAMERA.equals(perm)
++                                && hasHostCameraPermission()) {
++                            packageInfo.requestedPermissionsFlags[i] |= PackageInfo.REQUESTED_PERMISSION_GRANTED;
+                         }
+                     }
+                 }
+@@ -416,6 +421,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
+             String packageName = (String) args[1];
+             
+             
++            if (android.Manifest.permission.CAMERA.equals(permission)) {
++                return checkCameraPermission(who, method, args, packageName);
++            }
++
+             if (isAudioPermission(permission)) {
+                 Slog.d(TAG, "SimpleAudioPermissionHook: Granting audio permission: " + permission + " to " + packageName);
+                 return PackageManager.PERMISSION_GRANTED;
+@@ -446,6 +455,10 @@ public class IPackageManagerProxy extends BinderInvocationStub {
+             String packageName = (String) args[1];
+             
+             
++            if (android.Manifest.permission.CAMERA.equals(permission)) {
++                return checkCameraPermission(who, method, args, packageName);
++            }
++
+             if (isAudioPermission(permission)) {
+                 Slog.d(TAG, "CheckSelfPermission: Granting audio permission: " + permission + " to " + packageName);
+                 return PackageManager.PERMISSION_GRANTED;
+@@ -476,6 +489,18 @@ public class IPackageManagerProxy extends BinderInvocationStub {
+             String packageName = (String) args[1];
+             
+             
++            if (android.Manifest.permission.CAMERA.equals(permission)) {
++                Object[] forwardedArgs = args;
++                if (isCurrentVirtualPackage(packageName)) {
++                    forwardedArgs = args.clone();
++                    forwardedArgs[1] = BlackBoxCore.getHostPkg();
++                    if (forwardedArgs.length > 2 && forwardedArgs[2] instanceof Integer) {
++                        forwardedArgs[2] = BlackBoxCore.getHostUserId();
++                    }
++                }
++                return method.invoke(who, forwardedArgs);
++            }
++
+             if (isAudioPermission(permission)) {
+                 Slog.d(TAG, "ShouldShowRequestPermissionRationale: Not showing rationale for audio permission: " + permission);
+                 return false;
+@@ -526,6 +551,50 @@ public class IPackageManagerProxy extends BinderInvocationStub {
+     }
+ 
+     
++    private static boolean isCurrentVirtualPackage(String packageName) {
++        String currentPackage = BActivityThread.getAppPackageName();
++        return packageName != null && currentPackage != null
++                && packageName.equals(currentPackage);
++    }
++
++    /**
++     * Route a virtual app's CAMERA permission check through the real host package.
++     * This deliberately asks Android for the host app's actual permission state;
++     * it does not manufacture a grant when the user has denied camera access.
++     */
++    private static Object checkCameraPermission(Object who, Method method, Object[] args,
++                                                String packageName) throws Throwable {
++        if (args != null && args.length > 1 && isCurrentVirtualPackage(packageName)) {
++            Object[] forwardedArgs = args.clone();
++            forwardedArgs[1] = BlackBoxCore.getHostPkg();
++            if (forwardedArgs.length > 2 && forwardedArgs[2] instanceof Integer) {
++                forwardedArgs[2] = BlackBoxCore.getHostUserId();
++            }
++            Slog.d(TAG, "Camera permission check: mapping virtual package "
++                    + packageName + " to host package " + BlackBoxCore.getHostPkg());
++            return method.invoke(who, forwardedArgs);
++        }
++        return method.invoke(who, args);
++    }
++
++    private static boolean hasHostCameraPermission() {
++        try {
++            Context context = BlackBoxCore.getContext();
++            if (context == null) {
++                return false;
++            }
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
++                return context.checkSelfPermission(android.Manifest.permission.CAMERA)
++                        == PackageManager.PERMISSION_GRANTED;
++            }
++            return context.checkCallingOrSelfPermission(android.Manifest.permission.CAMERA)
++                    == PackageManager.PERMISSION_GRANTED;
++        } catch (Throwable e) {
++            Slog.w(TAG, "Unable to verify host CAMERA permission: " + e.getMessage());
++            return false;
++        }
++    }
++
+     private static boolean isStorageOrMediaPermission(String permission) {
+         if (permission == null) return false;
+         
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java
+index 12f5f18e37f19814a6d195526594bd5058b71065..69a316e7e07af2c9ae0226ff7078c7a46ac8edd7 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java
+@@ -1,17 +1,24 @@
++// Modified for MaxCloner community build V3: host camera and network compatibility.
+ package top.niunaijun.blackbox.fake.service;
+ 
++import android.Manifest;
+ import android.content.pm.PackageManager;
+ 
++import java.lang.reflect.Method;
++
+ import black.android.app.BRActivityThread;
+ import black.android.app.BRContextImpl;
+ import black.android.os.BRServiceManager;
+ import black.android.permission.BRIPermissionManagerStub;
+ import top.niunaijun.blackbox.BlackBoxCore;
++import top.niunaijun.blackbox.app.BActivityThread;
+ import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
++import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+ import top.niunaijun.blackbox.fake.service.base.PkgMethodProxy;
+ import top.niunaijun.blackbox.fake.service.base.ValueMethodProxy;
+ import top.niunaijun.blackbox.utils.Reflector;
+ import top.niunaijun.blackbox.utils.compat.BuildCompat;
++import top.niunaijun.blackbox.utils.Slog;
+ 
+ 
+ public class IPermissionManagerProxy extends BinderInvocationStub {
+@@ -55,6 +62,44 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
+         }
+     }
+ 
++    @ProxyMethod("checkPermission")
++    public static class CheckPermission extends top.niunaijun.blackbox.fake.hook.MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            if (args != null && args.length > 3
++                    && Manifest.permission.CAMERA.equals(args[1])
++                    && isCurrentVirtualPackage((String) args[0])) {
++                args = args.clone();
++                args[0] = BlackBoxCore.getHostPkg();
++                args[3] = BlackBoxCore.getHostUserId();
++                Slog.d(TAG, "IPermissionManager checkPermission: mapping CAMERA check to host package");
++            }
++            return method.invoke(who, args);
++        }
++    }
++
++    @ProxyMethod("checkUidPermission")
++    public static class CheckUidPermission extends top.niunaijun.blackbox.fake.hook.MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            if (args != null && args.length > 1
++                    && Manifest.permission.CAMERA.equals(args[1])
++                    && args[0] instanceof Integer
++                    && ((Integer) args[0]) == BActivityThread.getBUid()) {
++                args = args.clone();
++                args[0] = BlackBoxCore.getHostUid();
++                Slog.d(TAG, "IPermissionManager checkUidPermission: mapping virtual UID for CAMERA");
++            }
++            return method.invoke(who, args);
++        }
++    }
++
++    private static boolean isCurrentVirtualPackage(String packageName) {
++        String currentPackage = BActivityThread.getAppPackageName();
++        return packageName != null && currentPackage != null
++                && packageName.equals(currentPackage);
++    }
++
+     @Override
+     public boolean isBadEnv() {
+         return false;
+diff --git a/app/build.gradle b/app/build.gradle
+index bdc052c2291adbb4f4c3a6839af6c227e49d69d0..c9b4e1ffdbb6b0545bf11c207e9867d51265dac0 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -1,3 +1,4 @@
++// Modified for MaxCloner community build V3: host camera and network compatibility.
+ plugins {
+     alias(libs.plugins.android.application)
+     alias(libs.plugins.jetbrains.kotlin.android)
+@@ -46,6 +47,13 @@ android {
+     }
+ 
+     buildTypes {
++        // Keep the camera-fix debug build side-by-side with the already-installed
++        // debug build. Each GitHub runner creates its own debug signing key, so a
++        // package suffix avoids an unsafe uninstall/data-loss step during testing.
++        debug {
++            applicationIdSuffix ".camfix3"
++            resValue "string", "app_name", "MaxCloner Camera Fix V3"
++        }
+         release {
+             signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
+             minifyEnabled true
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 66ec39feaf715cf1c92bb7e0377035c8f46e4c10..5933fb177b3c94bf9a7b7168d8bf53fcac1b2224 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -1,4 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!-- Modified for MaxCloner community build V3: host camera and network compatibility. -->
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools">
+ 
+@@ -12,6 +13,11 @@
+         android:maxSdkVersion="29" />
+ 
+ 
++    <!-- Keep host network permissions explicit for the side-by-side camera test build. -->
++    <uses-permission android:name="android.permission.INTERNET" />
++    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
++    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
++
+     <application
+         android:name=".app.App"
+         android:allowBackup="true"

@@ -1,3 +1,13 @@
+# MaxCloner V7 · 社区修改版
+
+**[下载 APK、校验值和使用说明](community/v7/README.md)** · [查看修改补丁](community/v7/patches/README.md) · [许可和署名](community/v7/NOTICE)
+
+这个分支由社区维护，包含相机与网络权限、桌面快捷方式、网页兼容和 Android 17 闪退修复。已签名 APK 包含针对特定应用的兼容处理，仓库中的通用源码移植版仅涵盖适合提交上游的部分。
+
+[Download the unofficial V7 test APKs](community/v7/README.md) or [review the archived changes](community/v7/patches/README.md). The upstream README follows. Its Releases links and automatic update instructions refer to the original project.
+
+---
+
 # MaxCloner
 
 Run multiple independent copies of the same Android app on one device, without root.
